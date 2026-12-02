@@ -12,10 +12,10 @@ from sklearn.tree import DecisionTreeClassifier, plot_tree
 #References
 
 data_d="data"
-stream_file=[f"{data_d}/StreamingHistory_music_{i}.json" for i in range(3)]
-playlist_file=f"{data_d}/Playlist1.json"
-days_file=f"{data_d}/days_week.csv"
-academic_file=f"{data_d}/academic_calendar.csv"
+stream_file=[f"StreamingHistory_music_{i}.json" for i in range(3)]
+playlist_file="Playlist1.json"
+days_file="days_week.csv"
+academic_file="academic_calendar.csv"
 timezone="America/Los_Angeles"
 
 ms_min=60000
@@ -51,15 +51,15 @@ def load_playlist(file_name=playlist_file):
         playlists=json.load(in_file)["playlists"]
     rows=[]
     for playlist in playlists:
-        for item in playlists["items"]:
+        for item in playlist["items"]:
             track=item["track"]
             if track is None:
                 continue
             rows.append({"playlist_name": playlist["name"],"trackName": track["trackName"],
                          "artistName": track["artistName"],"albumName": track["albumName"],"addedDate": item["addedDate"],})    
-            playlist_df=pd.DataFrame(rows)
-            playlist_df["addedDate"]=pd.to_datetime(playlist_df["addedDate"])
-            return playlist_df
+    playlist_df=pd.DataFrame(rows)
+    playlist_df["addedDate"]=pd.to_datetime(playlist_df["addedDate"])
+    return playlist_df
 
 def load_cal(start,end,days_file=days_file,academic_file=academic_file):
     """Builds Calendar Table, one row per day with the day of week and whether school is in session
@@ -67,7 +67,7 @@ def load_cal(start,end,days_file=days_file,academic_file=academic_file):
     days_df=pd.read_csv(days_file)
     academic_df=pd.read_csv(academic_file)
     calendar_df=pd.DataFrame({"date":pd.date_range(start,end)})
-    calendar_df["day of week"]=calendar_df["date"].dt.dayofweek
+    calendar_df["day_of_week"]=calendar_df["date"].dt.dayofweek
     calendar_df=calendar_df.merge(days_df,on="day_of_week",how="left")
     calendar_df["term"]=None
     calendar_df["in_session"]=np.nan
@@ -89,15 +89,15 @@ def load_cal(start,end,days_file=days_file,academic_file=academic_file):
 def clean_stream_hist(stream_df):
     """drops dupes and missing values, converts time to local, adds time label columns"""
     clean_df=stream_df.drop_duplicates().dropna().copy()
-    end_time=pd.to_datetime(clean_df["endTime"]).dt.tz_localize("UTC")
+    end_times = pd.to_datetime(clean_df["endTime"]).dt.tz_localize("UTC")
+    clean_df["endTime"] = end_times.dt.tz_convert(timezone).dt.tz_localize(None)
+    clean_df = clean_df.sort_values("endTime", kind="stable").reset_index(drop=True)
 
-    clean_df=clean_df.sort_values("endTime",kind="stable").reset_index(drop=True)
-    clean_df["date"]=clean_df["endTime"].dt.normalize()
-    clean_df["hour"]=clean_df["endTime"].dt.hour
-    clean_df["minutes_played"]=clean_df["msPlayed"]/ms_min
-
-    is_skip=clean_df["msPlayed"]<skip_ms
-    clean_df[class_col]=np.where(is_skip,skip_label,listen_label)
+    clean_df["date"] = clean_df["endTime"].dt.normalize()
+    clean_df["hour"] = clean_df["endTime"].dt.hour
+    clean_df["minutes_played"] = clean_df["msPlayed"]/ms_min
+    is_skip = clean_df["msPlayed"]<skip_ms
+    clean_df[class_col]=np.where(is_skip, skip_label, listen_label)
     return clean_df
 
 def add_hist_features(plays_df):
@@ -117,7 +117,7 @@ def add_hist_features(plays_df):
 
 def summary_playlist_tracks(playlist_df):
     """makes playlist table one row per track"""
-    summary_df=playlist_df.groupby["artistName","trackName"]["playlist_name"].nunique().reset_index(name="n_playlists")
+    summary_df=(playlist_df.groupby(["artistName","trackName"])["playlist_name"].nunique().reset_index(name="n_playlists"))
     return summary_df
 
 # Merging
@@ -155,8 +155,8 @@ def hours_per_month(daily_df):
 
 def top_artists(merged_df):
     """returns artists with most hours listened"""
-    hours=merged_df.groupby("artistName")["minutes_played"].sum/60
-    return hours.sortvalues(ascending=False).head(10)
+    hours=merged_df.groupby("artistName")["minutes_played"].sum()/60
+    return hours.sort_values(ascending=False).head(10)
 
 def plays_weekday(merged_df):
     """counts plays for every day of the week by the hour"""  
@@ -177,7 +177,7 @@ def plt_daily_min(daily_df,window=7): #window gives weekly avg
     """line chart of daily minutes listened w/ a rolling average of current day and the 6 days prior"""
     roll_avg=daily_df["minutes_listened"].rolling(window,min_periods=1).mean()
     plt.figure(figsize=(12,4))
-    plt.plot(daily_df["date"],daily_df["minutes_listened"],color="blue",label="Daily Minutes")
+    plt.plot(daily_df["date"],daily_df["minutes_listened"],color="lightblue",label="Daily Minutes")
     plt.plot(daily_df["date"],roll_avg, color="darkblue",linewidth=2,label="7 day average")
     plt.title("Minutes Listened per Day")
     plt.xlabel("Date")
@@ -187,16 +187,23 @@ def plt_daily_min(daily_df,window=7): #window gives weekly avg
     plt.tight_layout() #makes things fit nicer
     plt.show()
 
-def plt_month_hrs(month_hrs):
-    """Bar chart of hours listened per month"""
-    plt.figure(figsize=(12,4))
-    plt.bar(month_hrs.index, month_hrs.values, color="green")
-    plt.title("Hours Listened per Month")
-    plt.xlabel("Month")
-    plt.ylabel("Hours listened")
-    plt.grid(axis="y", alpha=0.3)
+def plt_skip_rate_by_group(df,group_col,title,x_label,group_labels=None):
+    ##
+    rate=df.groupby(group_col)[class_col].apply(lambda col:(col==skip_label).mean())
+    label=group_labels if group_labels is not None else [str(label) for label in rate.index]
+    plt.figure(figsize=(10,4))
+    bars=plt.bar(label,rate.values,color="lightcoral")
+    for bar,rate in zip(bars,rate.values):
+        plt.text(bar.get_x()+bar.get_width()/2,rate+0.01,f"{rate:.1%}", ha="center", va="bottom")
+    plt.title(title)
+    plt.xlabel(x_label)
+    plt.ylabel("Share of plays defined as skips")
+    plt.ylim(0,1)
+    plt.grid(axis="y",alpha=0.3)
     plt.tight_layout()
     plt.show()
+
+    
 
 def plt_hr_heat(count_df):
     """creates a heat map of plays by days of the week in the rows and hour of the day in the columns"""
@@ -215,14 +222,14 @@ def plt_hr_heat(count_df):
 def plt_top_artist(hrs_ser):
     """creates a bar chart showing top artists ranked by hours listened"""
     plt.figure(figsize=(10,5))
-    plt.barh(hrs_ser.index)[::-1],hrs_ser.values[::-1],color="gold"
+    plt.barh(hrs_ser.index[::-1],hrs_ser.values[::-1],color="darkgreen")
     plt.title(f"Top {len(hrs_ser)} Artists Ranked by Hours Listened")
     plt.xlabel("Hours")
     plt.grid(axis="x",alpha=0.3)
     plt.tight_layout()
     plt.show()
 
-def plt_skip_by_group(merged_df):
+def plt_skip_by_hour(merged_df):
     """creates a line Chart showing skip rate for each hour of the day"""
     rate=merged_df.groupby("hour")[class_col].apply(lambda col:(col==skip_label).mean())
     plt.figure(figsize=(10,4))

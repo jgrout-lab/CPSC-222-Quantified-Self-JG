@@ -1,0 +1,8 @@
+day_of_week,day_name,is_weekend,day_type
+0,Monday,0,weekday
+1,Tuesday,0,weekday
+2,Wednesday,0,weekday
+3,Thursday,0,weekday
+4,Friday,0,weekday
+5,Saturday,1,weekend
+6,Sunday,1,weekend

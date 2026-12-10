@@ -3,10 +3,11 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 from scipy import stats
-from sklearn.metrics import (accuracy_score, confusion_matrix, f1_score, precision_score, recall_score)
+from sklearn.metrics import (accuracy_score, confusion_matrix,ConfusionMatrixDisplay)
 from sklearn.model_selection import cross_val_score, train_test_split
 from sklearn.neighbors import KNeighborsClassifier
-from sklearn.preprocessing import StandardScaler
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import MinMaxScaler
 from sklearn.tree import DecisionTreeClassifier, plot_tree
 
 #References
@@ -27,7 +28,7 @@ class_col="play_type"
 skip_label="skip"
 listen_label="listen"
 
-time_features=["hour","weekend","weekday"]
+time_features=["hour","is_weekend","in_session"]
 lib_features=["n_playlists","track_prior_plays","artist_prior_plays"]
 hist_features=["plays_so_far_today","prev_skip","skips_last_5"]
 feature_col=time_features+lib_features+hist_features
@@ -89,14 +90,14 @@ def load_cal(start,end,days_file=days_file,academic_file=academic_file):
 def clean_stream_hist(stream_df):
     """drops dupes and missing values, converts time to local, adds time label columns"""
     clean_df=stream_df.drop_duplicates().dropna().copy()
-    end_times = pd.to_datetime(clean_df["endTime"]).dt.tz_localize("UTC")
-    clean_df["endTime"] = end_times.dt.tz_convert(timezone).dt.tz_localize(None)
-    clean_df = clean_df.sort_values("endTime", kind="stable").reset_index(drop=True)
+    end_times=pd.to_datetime(clean_df["endTime"]).dt.tz_localize("UTC")
+    clean_df["endTime"]=end_times.dt.tz_convert(timezone).dt.tz_localize(None)
+    clean_df=clean_df.sort_values("endTime", kind="stable").reset_index(drop=True)
 
-    clean_df["date"] = clean_df["endTime"].dt.normalize()
-    clean_df["hour"] = clean_df["endTime"].dt.hour
-    clean_df["minutes_played"] = clean_df["msPlayed"]/ms_min
-    is_skip = clean_df["msPlayed"]<skip_ms
+    clean_df["date"]=clean_df["endTime"].dt.normalize()
+    clean_df["hour"]=clean_df["endTime"].dt.hour
+    clean_df["minutes_played"]=clean_df["msPlayed"]/ms_min
+    is_skip=clean_df["msPlayed"]<skip_ms
     clean_df[class_col]=np.where(is_skip, skip_label, listen_label)
     return clean_df
 
@@ -193,8 +194,8 @@ def plt_skip_rate_by_group(df,group_col,title,x_label,group_labels=None):
     label=group_labels if group_labels is not None else [str(label) for label in rate.index]
     plt.figure(figsize=(10,4))
     bars=plt.bar(label,rate.values,color="lightcoral")
-    for bar,rate in zip(bars,rate.values):
-        plt.text(bar.get_x()+bar.get_width()/2,rate+0.01,f"{rate:.1%}", ha="center", va="bottom")
+    for bar,skip_rate in zip(bars,rate.values):
+        plt.text(bar.get_x()+bar.get_width()/2,skip_rate+0.01,f"{skip_rate:.1%}", ha="center", va="bottom")
     plt.title(title)
     plt.xlabel(x_label)
     plt.ylabel("Share of plays defined as skips")
@@ -250,9 +251,9 @@ def plt_class_dist(class_ser):
     plt.figure(figsize=(6,4))
     bars=plt.bar(count.index,count.values,color=["red","blue"])
     ##
-    for bar,count in zip(bars,count.values):
-        percent=count/count.sum()
-        plt.text(bar.get_x()+bar.get_width()/2,count,f"{count:,}\n({percent:.1%})",
+    for bar,bar_count in zip(bars,count.values):
+        percent=bar_count/count.sum()
+        plt.text(bar.get_x()+bar.get_width()/2,bar_count,f"{bar_count:,}\n({percent:.1%})",
                  ha="center", va="bottom")
     plt.title("Class Distribution of play_type")
     plt.ylabel("Number of plays")
@@ -262,3 +263,89 @@ def plt_class_dist(class_ser):
 
 # Classification
 
+def split_data(merged_df,feature_columns=None,test_size=0.25):
+    """makes a random stratified train test split"""
+    if feature_columns is None:
+        feature_columns=feature_col
+    X=merged_df[feature_columns]
+    y=merged_df[class_col]
+    return train_test_split(X,y,test_size=0.25, random_state=rand_seed,stratify=y)
+
+def score_model(model,X_test,y_test):
+    """scores a fitted classifier based on the test set"""
+    y_pred=model.predict(X_test)
+    label=[skip_label,listen_label]
+    return {"accuracy":accuracy_score(y_test,y_pred),"predictions":y_pred,"confusion matrix": confusion_matrix(y_test,y_pred,labels=label)}
+
+def baseline_accuracy(y_train,y_test):
+    """accuracy in guessing most common training class"""
+    baseline_label=y_train.value_counts().idxmax()
+    return (y_test==baseline_label).mean()
+
+def plt_decision_tree(tree,feature_columns,max_depth=3):
+    """creates a decision tree"""
+    plt.figure(figsize=(12,6))
+    plot_tree(tree,feature_names=feature_columns,class_names=list(tree.classes_),filled=True,rounded=True,max_depth=max_depth)
+    plt.title(f"Decision Tree {max_depth} Levels Shown")
+    plt.show()
+
+def plt_feature_importance(tree,feature_columns):
+    """creates a bar chart showing which features were most important for the decision tree"""
+    important=pd.Series(tree.feature_importances_,index=feature_columns)
+    important=important.sort_values()
+    plt.barh(important.index,important.values,color="rebeccapurple")
+    plt.title("Decision Tree Feature Importance")
+    plt.xlabel("Importance")
+    plt.grid(axis="x",alpha=0.3)
+    plt.tight_layout()
+    plt.show()
+
+def build_kNN(k):
+    """builds kNN classifier with min-maxed features"""
+    return make_pipeline(MinMaxScaler(),KNeighborsClassifier(n_neighbors=k,metric="euclidean"))
+
+def build_tree(max_depth):
+    """entropy splitting decision tree classifier"""
+    return DecisionTreeClassifier(criterion="entropy",max_depth=max_depth,random_state=rand_seed)
+
+def tree_tuner(X_train,y_train,depth,folds=5):
+    """cross validates accuracy on training data for each max depth option"""
+    rows=[]    
+    for depth in depth:
+        accuracy=cross_val_score(build_tree(depth),X_train,y_train,cv=folds)
+        rows.append({"max_depth":depth,"mean_cv_accuracy": np.mean(accuracy)})
+    return pd.DataFrame(rows)
+
+def kNN_tuner(X_train,y_train,k_val,folds=5):
+    """cross validates accuracy on training data for each k value"""
+    rows=[]
+    for k in k_val:
+        accuracy=cross_val_score(build_kNN(k),X_train,y_train,cv=folds)
+        rows.append({"k":k,"mean_cv_accuracy":np.mean(accuracy)})
+    return pd.DataFrame(rows)
+
+def plt_confusion_matrix(model_result):
+    """Comparison confusion matrices with columns being predicted values and rows being actual values"""
+    label=[skip_label,listen_label]
+    fig,axes=plt.subplots(1,len(model_result))
+    for axis, (model_name, results) in zip(np.atleast_1d(axes),model_result.items()):
+        disp=ConfusionMatrixDisplay(confusion_matrix=results["confusion matrix"],display_labels=label)
+        disp.plot(ax=axis,cmap="Blues",values_format="d",colorbar=False)
+        axis.set_title(f"{model_name} accuracy {results['accuracy']:.1%}")
+    plt.tight_layout()
+    plt.show()
+
+def fit_kNN(X_train,y_train,k):
+    kNN_clf=build_kNN(k)
+    kNN_clf.fit(X_train,y_train)
+    return kNN_clf
+
+def fit_tree(X_train,y_train,max_depth):
+    tree_clf=build_tree(max_depth)
+    tree_clf.fit(X_train,y_train)
+    return tree_clf
+
+def best_val(tuning_df,column):
+    """returns best k or max depth value"""
+    best_row=tuning_df.loc[tuning_df["mean_cv_accuracy"].idxmax()]
+    return int(best_row[column])

@@ -1,0 +1,4 @@
+Model,Accuracy
+Always Skip,0.591
+kNN k=91,0.7255
+Decision Tree depth=3,0.7247

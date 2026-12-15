@@ -47,7 +47,6 @@ def load_stream_hist(file_list=None):
 
 def load_playlist(file_name=playlist_file):
     """Takes nested playlist file and makes one row per playlist track"""
-    ##
     with open(file_name,encoding="utf-8") as in_file:
         playlists=json.load(in_file)["playlists"]
     rows=[]
@@ -105,14 +104,12 @@ def add_hist_features(plays_df):
     """add features to describe what happens before a play, looking at earlier plays and excluding the current play"""
     result_df=plays_df.copy()
     is_skip=(result_df[class_col]==skip_label).astype(int)
-    ##
     result_df["track_prior_plays"]=result_df.groupby(["artistName","trackName"]).cumcount()
     result_df["artist_prior_plays"]=result_df.groupby("artistName").cumcount()
     result_df["plays_so_far_today"]=result_df.groupby("date").cumcount()
 
     skip_by_day=is_skip.groupby(result_df["date"])
     result_df["prev_skip"]=skip_by_day.shift(1).fillna(0).astype(int)
-    ##
     result_df["skips_last_5"]=skip_by_day.transform(lambda day_skips: day_skips.shift(1).rolling(recent_window,min_periods=1).sum()).fillna(0)
     return result_df
 
@@ -133,7 +130,6 @@ def table_merge(plays_df,track_summary_df,calendar_df):
 
 def create_daily_summary(merged_df,calendar_df):
     """Aggregates plays to a singular row per day"""
-    ##
     date_group=merged_df.groupby("date")
     daily_df=pd.DataFrame({"n_plays": date_group.size(),
         "minutes_listened": date_group["minutes_played"].sum(),
@@ -183,7 +179,6 @@ def plt_daily_min(daily_df,window=7): #window gives weekly avg
     plt.show()
 
 def plt_skip_rate_by_group(df,group_col,title,x_label,group_labels=None):
-    ##
     rate=df.groupby(group_col)[class_col].apply(lambda col:(col==skip_label).mean())
     label=group_labels if group_labels is not None else [str(label) for label in rate.index]
     plt.figure(figsize=(10,4))
@@ -204,7 +199,6 @@ def plt_hr_heat(count_df):
     """creates a heat map of plays by days of the week in the rows and hour of the day in the columns"""
     day_names = ["Mon","Tue","Wed","Thu","Fri","Sat","Sun"]
     plt.figure(figsize=(12, 4))
-    ##
     plt.imshow(count_df.values, aspect="auto", cmap="YlOrRd")
     plt.colorbar(label="# of plays")
     plt.yticks(range(7), day_names)
@@ -244,7 +238,6 @@ def plt_class_dist(class_ser):
     count=class_ser.value_counts()
     plt.figure(figsize=(6,4))
     bars=plt.bar(count.index,count.values,color=["red","blue"])
-    ##
     for bar,bar_count in zip(bars,count.values):
         percent=bar_count/count.sum()
         plt.text(bar.get_x()+bar.get_width()/2,bar_count,f"{bar_count:,}\n({percent:.1%})",

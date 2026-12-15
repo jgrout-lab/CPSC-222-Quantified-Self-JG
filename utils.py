@@ -148,12 +148,6 @@ def create_daily_summary(merged_df,calendar_df):
     daily_df["unique_artists"]=daily_df["unique_artists"].fillna(0).astype(int)
     return daily_df
 
-def hours_per_month(daily_df):
-    """returns hours listened per month"""
-    ##
-    month_label=daily_df["date"].dt.strftime("%Y-%m")
-    return daily_df.groupby(month_label)["minutes listened"].sum/60
-
 def top_artists(merged_df):
     """returns artists with most hours listened"""
     hours=merged_df.groupby("artistName")["minutes_played"].sum()/60
